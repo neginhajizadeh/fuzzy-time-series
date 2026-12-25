@@ -130,3 +130,80 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
         r2 = 1 - np.sum((test - base) ** 2) / np.sum((test - test.mean()) ** 2)
         print(f'Baseline ({name}): R2={r2:.3f}  RMSE={ff.metrics.rmse(test, base):.3f}  '
               f'MAE={ff.metrics.mae(test, base):.3f}  MAPE={ff.metrics.mape(test, base):.3f}')
+
+    # step 5:
+    val = results[results.stage == 'validation'].sort_values('RMSE').iloc[0]
+    vk, vn = int(val.k), int(val.n)
+    chosen = grid[(grid.method == 'weighted') & (grid.k == vk) & (grid.n == vn)].iloc[0]
+    print(f'Chosen on 2018 validation: k={vk}, n={vn} -> test '
+          + '  '.join(f'{m}={chosen[m]:.3f}' for m in ('R2', 'RMSE', 'MAE', 'MAPE')))
+
+    # step 6:
+    full = [(a, c) for a, c in rules.items() if len(a) == k]
+    full.sort(key=lambda item: -sum(item[1].values()))  # most frequent first
+    with open(f'results/rules_{resolution}.txt', 'w') as f:
+        for antecedent, consequents in full:
+            total = sum(consequents.values())
+            conditions = [(f'P_t_minus_{k - i}', f'A{a + 1}') for i, a in enumerate(antecedent)]
+            for c, count in consequents.most_common():
+                rule = ff.Rule(conditions, ('P_t', f'A{c + 1}'), weight=round(count / total, 3))
+                f.write(f'{rule}    # seen {count} of {total}\n')
+
+    pd.DataFrame({'datetime': test_df.datetime,
+                  'actual': test,
+                  'predicted': pred,
+                  'order_used': used}).to_csv(f'results/predictions_{resolution}.csv', index=False)
+
+    # step 7:
+    # A) membership functions of the best model
+    fig, ax = plt.subplots(figsize=(10, 3.5))
+    ff.plot.plot_variable(variable, ax=ax, n=2000, legend=len(variable) <= 10)
+    ax.set_xlabel('load (MW)')
+    if len(variable) > 10:  # too many sets for a legend
+        for i, name in enumerate(variable.get_terms()):
+            if i % 3 == 0:
+                ax.text(variable[name].center(), 1.02, name, ha='center', fontsize=8)
+        ax.set_ylim(0, 1.12)
+    fig.tight_layout()
+    fig.savefig(f'results/mf_{resolution}.png', dpi=150)
+    plt.close(fig)
+
+    # B) actual vs predicted
+    plots = [(slice(None), f'{resolution}: test set (k={k}, n={n})', f'results/forecast_{resolution}.png')]
+    if resolution == 'hourly':
+        plots.append((slice(24 * 13, 24 * 27), 'hourly: 14-27 January 2019',
+                      'results/forecast_hourly_zoom.png'))
+    for window, title, path in plots:
+        fig, ax = plt.subplots(figsize=(10, 3.8))
+        ax.plot(test_df.datetime[window], test[window], label='actual', lw=1)
+        ax.plot(test_df.datetime[window], pred[window], label='predicted', lw=1)
+        ax.set_title(title)
+        ax.set_ylabel('MW')
+        ax.legend()
+        fig.autofmt_xdate()
+        fig.tight_layout()
+        fig.savefig(path, dpi=150)
+        plt.close(fig)
+
+    # C) error over the (k, n) grid
+    table = grid[grid.method == 'weighted'].pivot(index='k', columns='n', values='RMSE')
+    fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4.2))
+    image = a.imshow(table, cmap='viridis_r', aspect='auto')
+    a.set_xticks(range(len(table.columns)), table.columns)
+    a.set_yticks(range(len(table.index)), table.index)
+    a.set_xlabel('partitions n')
+    a.set_ylabel('order k')
+    a.set_title(f'{resolution}: test RMSE (MW)')
+    for row in range(table.shape[0]):
+        for col in range(table.shape[1]):
+            a.text(col, row, f'{table.iat[row, col]:.0f}', ha='center', va='center',
+                   fontsize=8, bbox=dict(fc='white', alpha=.7, lw=0))
+    fig.colorbar(image, ax=a)
+    for k_ in table.index:
+        b.plot(table.columns, table.loc[k_], marker='o', ms=3, label=f'k={k_}')
+    b.set_xlabel('partitions n')
+    b.set_ylabel('RMSE (MW)')
+    b.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(f'results/params_{resolution}.png', dpi=150)
+    plt.close(fig)
