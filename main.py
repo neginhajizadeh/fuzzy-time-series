@@ -102,7 +102,7 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
                      'method': method,
                      'k': k,
                      'n': n,
-                     'R2': r_power_2,
+                     'R^2': r_power_2,
                      'RMSE': rmse,
                      'MAE': ff.metrics.mae(target, predictions),
                      'MAPE': ff.metrics.mape(target, predictions),
@@ -126,22 +126,22 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
     k, n = best['k'], best['n']
     variable, rules, pred, used = best['variable'], best['rules'], best['predictions'], best['used']
     best_row = grid[(grid.method == 'weighted') & (grid.k == k) & (grid.n == n)].iloc[0]
-    print(f'Best: k={k}, n={n}  ' + '  '.join(f'{m}={best_row[m]:.4f}' for m in ('R2', 'RMSE', 'MAE', 'MAPE')))
-    print(f'Fallback used {int(best_row.fallbacks)} of {len(test)} times')
+    print(f'best: k={k}, n={n}  ' + '  '.join(f'{m}={best_row[m]:.4f}' for m in ('R^2', 'RMSE', 'MAE', 'MAPE')))
+    print(f'fallback used {int(best_row.fallbacks)} of {len(test)} times')
 
     everything = np.concatenate([train, test])
     for name, lag in (('previous value', 1), (f'value {time_period} steps ago', time_period)):
         base = everything[len(train) - lag:-lag]
-        r2 = 1 - np.sum((test - base) ** 2) / np.sum((test - test.mean()) ** 2)
-        print(f'Baseline ({name}): R2={r2:.3f}  RMSE={ff.metrics.rmse(test, base):.3f}  '
+        r_power_2 = 1 - np.sum((test - base) ** 2) / np.sum((test - test.mean()) ** 2)
+        print(f'baseline ({name}): R^2={r_power_2:.3f}  RMSE={ff.metrics.rmse(test, base):.3f}  '
               f'MAE={ff.metrics.mae(test, base):.3f}  MAPE={ff.metrics.mape(test, base):.3f}')
 
     # step 5:
     val = results[results.stage == 'validation'].sort_values('RMSE').iloc[0]
     vk, vn = int(val.k), int(val.n)
     chosen = grid[(grid.method == 'weighted') & (grid.k == vk) & (grid.n == vn)].iloc[0]
-    print(f'Chosen on 2018 validation: k={vk}, n={vn} -> test '
-          + '  '.join(f'{m}={chosen[m]:.3f}' for m in ('R2', 'RMSE', 'MAE', 'MAPE')))
+    print(f'chosen on 2018 validation: k={vk}, n={vn} -> test '
+          + '  '.join(f'{m}={chosen[m]:.3f}' for m in ('R^2', 'RMSE', 'MAE', 'MAPE')))
 
     # step 6:
     full = [(a, c) for a, c in rules.items() if len(a) == k]
