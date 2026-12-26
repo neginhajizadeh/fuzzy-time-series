@@ -13,6 +13,7 @@ from collections import Counter
 import ferrifuzz as ff
 import numpy as np
 import pandas as pd
+from matplotlib import pyplot as plt
 
 orders = [1, 2, 3, 4, 5, 10,
           15]  # considering 10 and 15 to examine the longer history impact on prediction accuracy
@@ -22,14 +23,14 @@ os.makedirs('results', exist_ok=True)
 for resolution, time_period in (('hourly', 24), ('daily', 7)):
     print(f'\n------* {resolution} *------')
 
-    # step 1: loading the data ------------------------------------------------------------------
+    # step 1: loading the data -----------------------------------------------------------------------------------------
     train_df = pd.read_csv(f'dataset/austria_load_{resolution}_train.csv', parse_dates=['datetime'])
     # parse_dates: converting the 'datetime' column to an actual date
     test_df = pd.read_csv(f'dataset/austria_load_{resolution}_test.csv', parse_dates=['datetime'])
     # extraction of the power consumption column
     train, test = train_df.load_mw.to_numpy(), test_df.load_mw.to_numpy()
 
-    # step 2: creating various combinations of the model and testing them (list experiments) ----
+    # step 2: creating various combinations of the model and testing them (list experiments) ---------------------------
     cut = int((train_df.datetime < "2018-01-01").sum())
     jobs = []
 
@@ -48,9 +49,9 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
 
     for k in orders:
         for n in partitions:
-            jobs.append(('validation', 'weighted', k, n, train[:cut], test[cut:]))
+            jobs.append(('validation', 'weighted', k, n, train[:cut], train[cut:]))
 
-    # step 3: the whole FTS pipeline (one per experiment) ---------------------------------------
+    # step 3: the whole FTS pipeline (one per experiment) --------------------------------------------------------------
     #         fuzzy sets -> fuzzify -> rules -> forecast -> metrics
     rows = []
     best = {'RMSE': float('inf')}
@@ -76,8 +77,9 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
 
         # D) forecasting
         predictions, used = [], []
+
         for i in range(len(fit), len(labels)):
-            window = labels[i - k, i]
+            window = labels[i - k:i]
             for j in range(k, 0, -1):
                 consequents = rules.get(tuple(window[-j:]))
                 if consequents:
@@ -85,10 +87,13 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
                     predictions.append(sum(centers[c] * w for c, w in weights.items()) / sum(weights.values()))
                     used.append(j)
                     break
-                else:  # even order 1 was never seen
-                    predictions.append(centers[window[-1]])
-                    used.append(0)
+            else:
+                # only if no rule was found at any order
+                predictions.append(centers[window[-1]])
+                used.append(0)
+
         predictions, used = np.array(predictions), np.array(used)
+        assert len(predictions) == len(target)
 
         # E) metrics for this experiment
         r_power_2 = 1 - np.sum((target - predictions) ** 2) / np.sum((target - target.mean()) ** 2)
@@ -117,7 +122,7 @@ for resolution, time_period in (('hourly', 24), ('daily', 7)):
     grid = results[results.stage == 'test'].drop(columns='stage')
     grid.to_csv(f'results/grid_{resolution}.csv', index=False)
 
-    # step 4: selecting the best model ---------------------------------------------------------
+    # step 4: selecting the best model ---------------------------------------------------------------------------------
     k, n = best['k'], best['n']
     variable, rules, pred, used = best['variable'], best['rules'], best['predictions'], best['used']
     best_row = grid[(grid.method == 'weighted') & (grid.k == k) & (grid.n == n)].iloc[0]
